@@ -55,7 +55,12 @@
   @media (max-width: 640px) { .charts, .stats { grid-template-columns: 1fr; } }
   .empty { color: var(--muted); font-size: .9rem; }
   /* Barras horizontales por categoría */
-  .hbar { display: grid; grid-template-columns: 6.5rem 1fr auto; align-items: center; gap: .5rem; padding: .3rem 0; font-size: .85rem; }
+  .hbar { display: grid; grid-template-columns: 6.5rem 1fr auto; align-items: center; gap: .5rem; padding: .3rem 0; font-size: .85rem;
+          width: 100%; background: none; border: 0; border-radius: 0; text-align: left; cursor: pointer; }
+  .hbar.dim { opacity: .35; }
+  .hbar:hover .fill { filter: brightness(1.1); }
+  .filtros { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: .75rem; }
+  .filtros input { flex: 1 1 12rem; }
   .hbar .track { height: 14px; }
   .hbar .fill { height: 100%; border-radius: 0 4px 4px 0; min-width: 2px; }
   .hbar .v { color: var(--ink2); font-variant-numeric: tabular-nums; }
@@ -166,8 +171,16 @@
     </div>
   </section>
 
-  <section class="card">
+  <section class="card" id="estado">
     <h2 id="titulo">Estado de cuenta</h2>
+    <div class="filtros noprint">
+      <input id="q" type="search" placeholder="Buscar por nombre…" aria-label="Buscar por nombre">
+      <select id="fCat" aria-label="Filtrar por categoría"><option value="">Todas las categorías</option></select>
+      <select id="fPer" aria-label="Periodo">
+        <option value="mes">Este mes</option><option value="anio">Este año</option><option value="todo">Todo</option>
+      </select>
+      <button type="button" id="limpiar" hidden>Limpiar filtros</button>
+    </div>
     <table>
       <thead><tr><th>Fecha</th><th>Nombre</th><th>Categoría</th><th class="num">Monto</th><th class="noprint"><span class="sr">Acciones</span></th></tr></thead>
       <tbody id="rows"></tbody>
@@ -211,6 +224,8 @@ const color = c => `var(--c${CATS.indexOf(c)})`;
 const addMonth = (ym, n) => { const [y, m] = ym.split('-').map(Number); const d = new Date(y, m - 1 + n, 1); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
 const mesNombre = (ym, opts) => { const [y, m] = ym.split('-').map(Number); return new Date(y, m - 1, 1).toLocaleDateString('es', opts); };
 const delMes = ym => gastos.filter(g => g.fecha.startsWith(ym));
+const norm = s => s.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase(); // "Cafetería" ≈ "cafeteria"
+console.assert(norm('Cafetería ÚBER') === 'cafeteria uber', 'norm');
 console.assert(total([{ monto: 0.1 }, { monto: 0.2 }]) === 0.3, 'total en centavos');
 console.assert(total([{ monto: 0.3 }, { monto: -0.1 }]) === 0.2, 'resta en centavos');
 console.assert(addMonth('2026-01', -1) === '2025-12' && addMonth('2026-12', 1) === '2027-01', 'addMonth');
@@ -266,6 +281,7 @@ function render() {
   const lista = delMes(mes).sort((a, b) => a.fecha.localeCompare(b.fecha));
   const t = total(lista);
   const mesLargo = mesNombre(mes, { month: 'long', year: 'numeric' });
+  const per = $('fPer').value, fc = $('fCat').value, q = norm($('q').value.trim());
 
   // Resumen
   $('tituloTotal').textContent = 'Total de ' + mesLargo;
@@ -308,11 +324,11 @@ function render() {
   const porCat = CATS.map(c => [c, total(lista.filter(g => cat(g) === c))]).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
   const max = porCat[0]?.[1] || 1;
   $('porCat').innerHTML = porCat.length ? porCat.map(([c, v]) =>
-    `<div class="hbar" title="${c}: ${fmt(v)} (${Math.round(v / t * 100)}%)">
+    `<button type="button" class="hbar${fc && fc !== c ? ' dim' : ''}" data-c="${c}" aria-pressed="${fc === c}" title="${c}: ${fmt(v)} (${Math.round(v / t * 100)}%) · clic para filtrar">
        <span><span class="dot" style="background:${color(c)}"></span>${c}</span>
-       <div class="track"><div class="fill" style="width:${v / max * 100}%;background:${color(c)}"></div></div>
+       <span class="track"><span class="fill" style="display:block;width:${v / max * 100}%;background:${color(c)}"></span></span>
        <span class="v">${fmt(v)}</span>
-     </div>`).join('') : '<p class="empty">Aún no hay gastos este mes.</p>';
+     </button>`).join('') : '<p class="empty">Aún no hay gastos este mes.</p>';
 
   // Últimos 6 meses: columnas, el mes elegido resaltado; clic para ir a ese mes
   const meses = [-5, -4, -3, -2, -1, 0].map(n => addMonth(mes, n));
@@ -325,12 +341,17 @@ function render() {
      </button>`).join('');
   $('xlabels').innerHTML = meses.map(m => `<span>${mesNombre(m, { month: 'short' })}</span>`).join('');
 
-  // Estado de cuenta
-  $('titulo').textContent = 'Estado de cuenta · ' + mesLargo;
-  $('rows').innerHTML = '';
-  for (const g of lista) {
+  // Estado de cuenta, con filtros de periodo, categoría y nombre
+  const base = per === 'mes' ? lista
+    : gastos.filter(g => per === 'todo' || g.fecha.startsWith(mes.slice(0, 4))).sort((a, b) => a.fecha.localeCompare(b.fecha));
+  const filas = base.filter(g => (!fc || cat(g) === fc) && (!q || norm(g.nombre).includes(q)));
+  $('titulo').textContent = 'Estado de cuenta · ' + (per === 'mes' ? mesLargo : per === 'anio' ? mes.slice(0, 4) : 'todo el historial')
+    + (fc ? ' · ' + fc : '') + (q ? ` · "${$('q').value.trim()}"` : '');
+  $('limpiar').hidden = !(q || fc || per !== 'mes');
+  $('rows').innerHTML = filas.length ? '' : '<tr><td colspan="5" class="empty">No hay gastos que coincidan.</td></tr>';
+  for (const g of filas) {
     const tr = $('rows').insertRow();
-    tr.insertCell().textContent = g.fecha.slice(8) + '/' + g.fecha.slice(5, 7);
+    tr.insertCell().textContent = g.fecha.slice(8) + '/' + g.fecha.slice(5, 7) + (per === 'mes' ? '' : '/' + g.fecha.slice(2, 4));
     const n = tr.insertCell(); n.textContent = g.nombre;
     if (g.recurrente) n.insertAdjacentHTML('beforeend', '<span class="rec" title="Se repite cada mes" aria-label="Se repite cada mes">↻</span>');
     tr.insertCell().innerHTML = `<span class="dot" style="background:${color(cat(g))}"></span>${cat(g)}`;
@@ -350,7 +371,7 @@ function render() {
     d.style.whiteSpace = 'nowrap';
     d.append(e, b);
   }
-  $('total').textContent = fmt(t);
+  $('total').textContent = fmt(total(filas));
 }
 
 f.onsubmit = e => {
@@ -367,6 +388,15 @@ f.onsubmit = e => {
 };
 const irA = ym => { $('mes').value = ym; render(); };
 $('mes').onchange = render;
+$('fCat').insertAdjacentHTML('beforeend', CATS.map(c => `<option>${c}</option>`).join(''));
+$('q').oninput = $('fCat').onchange = $('fPer').onchange = render;
+$('limpiar').onclick = () => { $('q').value = ''; $('fCat').value = ''; $('fPer').value = 'mes'; render(); };
+$('porCat').onclick = e => {
+  const b = e.target.closest('.hbar'); if (!b) return;
+  $('fCat').value = $('fCat').value === b.dataset.c ? '' : b.dataset.c; // segundo clic quita el filtro
+  render();
+  if ($('fCat').value) $('estado').scrollIntoView({ behavior: 'smooth' });
+};
 $('prev').onclick = () => irA(addMonth($('mes').value || hoy.slice(0, 7), -1));
 $('next').onclick = () => irA(addMonth($('mes').value || hoy.slice(0, 7), 1));
 $('cols').onclick = e => { const c = e.target.closest('.col'); if (c) irA(c.dataset.m); };
