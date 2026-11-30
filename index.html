@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FinMind – Gastos</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 640px; margin: 0 auto; padding: 1rem; color: #222; }
+  h1 { font-size: 1.4rem; }
+  form, .bar { display: flex; gap: .5rem; flex-wrap: wrap; margin-bottom: 1rem; }
+  input, button { font: inherit; padding: .5rem; }
+  input[name=nombre] { flex: 1 1 10rem; }
+  input[name=monto] { width: 8rem; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: .4rem; border-bottom: 1px solid #ddd; text-align: left; }
+  td.num, th.num { text-align: right; }
+  tfoot td { font-weight: bold; border-top: 2px solid #222; }
+  .del { background: none; border: none; color: #c00; cursor: pointer; }
+  @media print { form, .bar, .del, .noprint { display: none !important; } }
+</style>
+</head>
+<body>
+<h1>Gastos</h1>
+
+<form id="f">
+  <label>Nombre <input name="nombre" required></label>
+  <label>Monto <input name="monto" type="number" step="0.01" min="0.01" required></label>
+  <label>Fecha <input name="fecha" type="date" required></label>
+  <button>Agregar</button>
+</form>
+
+<div class="bar">
+  <label>Estado de cuenta de <input id="mes" type="month"></label>
+  <button id="print" type="button">Imprimir / PDF</button>
+  <button id="exp" type="button">Exportar respaldo</button>
+  <label>Importar respaldo <input id="imp" type="file" accept=".json"></label>
+</div>
+
+<h2 id="titulo"></h2>
+<table>
+  <thead><tr><th>Fecha</th><th>Nombre</th><th class="num">Monto</th><th class="noprint"></th></tr></thead>
+  <tbody id="rows"></tbody>
+  <tfoot><tr><td colspan="2">Total</td><td class="num" id="total"></td><td class="noprint"></td></tr></tfoot>
+</table>
+
+<script>
+const KEY = 'finmind-gastos';
+// Datos en localStorage del navegador: usa "Exportar respaldo" de vez en cuando para no perderlos.
+let gastos = JSON.parse(localStorage.getItem(KEY) || '[]');
+const save = () => localStorage.setItem(KEY, JSON.stringify(gastos));
+const fmt = n => n.toLocaleString('es', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+// Suma en centavos para evitar errores de coma flotante.
+const total = list => list.reduce((s, g) => s + Math.round(g.monto * 100), 0) / 100;
+console.assert(total([{ monto: 0.1 }, { monto: 0.2 }]) === 0.3, 'total en centavos');
+
+const $ = id => document.getElementById(id);
+const hoy = new Date().toLocaleDateString('sv'); // YYYY-MM-DD en hora local
+$('mes').value = hoy.slice(0, 7);
+f.fecha.value = hoy;
+
+function render() {
+  const mes = $('mes').value;
+  const lista = gastos.filter(g => g.fecha.startsWith(mes)).sort((a, b) => a.fecha.localeCompare(b.fecha));
+  $('titulo').textContent = mes ? 'Estado de cuenta ' + mes : '';
+  $('rows').innerHTML = '';
+  for (const g of lista) {
+    const tr = $('rows').insertRow();
+    tr.insertCell().textContent = g.fecha;
+    tr.insertCell().textContent = g.nombre;
+    const m = tr.insertCell(); m.textContent = fmt(g.monto); m.className = 'num';
+    const d = tr.insertCell(); d.className = 'noprint';
+    const b = document.createElement('button');
+    b.className = 'del'; b.textContent = '✕'; b.title = 'Eliminar'; b.setAttribute('aria-label', 'Eliminar ' + g.nombre);
+    b.onclick = () => { if (confirm('¿Eliminar "' + g.nombre + '"?')) { gastos = gastos.filter(x => x.id !== g.id); save(); render(); } };
+    d.append(b);
+  }
+  $('total').textContent = fmt(total(lista));
+}
+
+f.onsubmit = e => {
+  e.preventDefault();
+  gastos.push({ id: Date.now(), nombre: f.nombre.value.trim(), monto: Number(f.monto.value), fecha: f.fecha.value });
+  save();
+  $('mes').value = f.fecha.value.slice(0, 7);
+  f.nombre.value = ''; f.monto.value = ''; f.nombre.focus();
+  render();
+};
+$('mes').onchange = render;
+$('print').onclick = () => window.print();
+$('exp').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(gastos, null, 2)], { type: 'application/json' }));
+  a.download = 'gastos-' + hoy + '.json';
+  a.click();
+};
+$('imp').onchange = async e => {
+  try {
+    const data = JSON.parse(await e.target.files[0].text());
+    if (!Array.isArray(data) || !data.every(g => g.nombre && g.fecha && typeof g.monto === 'number')) throw 0;
+    if (confirm('Esto reemplaza tus ' + gastos.length + ' gastos actuales por ' + data.length + ' del respaldo. ¿Continuar?')) {
+      gastos = data; save(); render();
+    }
+  } catch { alert('Archivo de respaldo inválido.'); }
+  e.target.value = '';
+};
+render();
+</script>
+</body>
+</html>
