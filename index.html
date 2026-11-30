@@ -5,87 +5,246 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FinMind – Gastos</title>
 <style>
-  body { font-family: system-ui, sans-serif; max-width: 640px; margin: 0 auto; padding: 1rem; color: #222; }
-  h1 { font-size: 1.4rem; }
-  form, .bar { display: flex; gap: .5rem; flex-wrap: wrap; margin-bottom: 1rem; }
-  input, button { font: inherit; padding: .5rem; }
-  input[name=nombre] { flex: 1 1 10rem; }
-  input[name=monto] { width: 8rem; }
-  table { width: 100%; border-collapse: collapse; }
-  th, td { padding: .4rem; border-bottom: 1px solid #ddd; text-align: left; }
-  td.num, th.num { text-align: right; }
-  tfoot td { font-weight: bold; border-top: 2px solid #222; }
-  .del { background: none; border: none; color: #c00; cursor: pointer; }
-  @media print { form, .bar, .del, .noprint { display: none !important; } }
+  :root {
+    color-scheme: light;
+    --page: #f9f9f7; --card: #fcfcfb; --ink: #0b0b0b; --ink2: #52514e; --muted: #898781;
+    --line: #e1e0d9; --ring: rgba(11,11,11,.10); --accent: #2a78d6; --accent-soft: #86b6ef;
+    --up: #d03b3b; --down: #006300;
+    --c0: #2a78d6; --c1: #eb6834; --c2: #1baf7a; --c3: #eda100; --c4: #e87ba4; --c5: #008300; --c6: #6250d6; --c7: #e34948;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --page: #0d0d0d; --card: #1a1a19; --ink: #f0efec; --ink2: #c3c2b7; --muted: #898781;
+      --line: #2c2c2a; --ring: rgba(255,255,255,.10); --accent: #3987e5; --accent-soft: #1c5cab;
+      --up: #e66767; --down: #0ca30c;
+      --c0: #3987e5; --c1: #d95926; --c2: #199e70; --c3: #c98500; --c4: #d55181; --c5: #0ca30c; --c6: #9085e9; --c7: #e66767;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--page); color: var(--ink); margin: 0; }
+  main { max-width: 760px; margin: 0 auto; padding: 1.25rem 1rem 3rem; display: grid; gap: 1rem; }
+  header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .75rem; }
+  h1 { font-size: 1.35rem; margin: 0; }
+  h2 { font-size: .95rem; font-weight: 600; margin: 0 0 .9rem; color: var(--ink2); }
+  .card { background: var(--card); border: 1px solid var(--ring); border-radius: 14px; padding: 1.1rem; }
+  input, select, button { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: .55rem .7rem; }
+  input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  button { cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  .month { display: flex; align-items: center; gap: .35rem; }
+  .month button { padding: .55rem .8rem; }
+
+  #f { display: grid; grid-template-columns: 2fr 1fr 1.3fr 1.3fr auto; gap: .5rem; align-items: end; }
+  #f label { display: grid; gap: .25rem; font-size: .8rem; color: var(--ink2); }
+  @media (max-width: 640px) { #f { grid-template-columns: 1fr 1fr; } #f label:first-child, #f button { grid-column: 1 / -1; } }
+
+  .stats { display: grid; grid-template-columns: 2fr 1fr; gap: 1rem; }
+  .label { font-size: .85rem; color: var(--ink2); }
+  .hero { font-size: 3rem; font-weight: 600; line-height: 1.1; margin: .25rem 0; }
+  .delta { font-size: .9rem; color: var(--ink2); }
+  .delta .up { color: var(--up); } .delta .down { color: var(--down); }
+  .big { font-size: 2rem; font-weight: 600; margin-top: .25rem; }
+
+  .charts { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+  @media (max-width: 640px) { .charts, .stats { grid-template-columns: 1fr; } }
+  .empty { color: var(--muted); font-size: .9rem; }
+  /* Barras horizontales por categoría */
+  .hbar { display: grid; grid-template-columns: 6.5rem 1fr auto; align-items: center; gap: .5rem; padding: .3rem 0; font-size: .85rem; }
+  .hbar .track { height: 14px; }
+  .hbar .fill { height: 100%; border-radius: 0 4px 4px 0; min-width: 2px; }
+  .hbar .v { color: var(--ink2); font-variant-numeric: tabular-nums; }
+  /* Columnas por mes */
+  .cols { display: flex; align-items: flex-end; gap: .25rem; height: 170px; border-bottom: 1px solid var(--line); }
+  .col { flex: 1; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; background: none; border: 0; padding: 0; border-radius: 0; }
+  .col .bar { width: 100%; max-width: 24px; border-radius: 4px 4px 0 0; background: var(--accent-soft); }
+  .col.sel .bar { background: var(--accent); }
+  .col .v { font-size: .7rem; color: var(--muted); margin-bottom: .2rem; font-variant-numeric: tabular-nums; }
+  .col.sel .v { color: var(--ink); font-weight: 600; }
+  .col:hover .bar { filter: brightness(1.1); }
+  .xlabels { display: flex; gap: .25rem; margin-top: .35rem; }
+  .xlabels span { flex: 1; text-align: center; font-size: .75rem; color: var(--muted); }
+
+  table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+  th { text-align: left; font-weight: 500; color: var(--muted); font-size: .8rem; }
+  th, td { padding: .55rem .4rem; border-bottom: 1px solid var(--line); }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+  tfoot td { font-weight: 700; border-bottom: 0; border-top: 2px solid var(--ink); }
+  td:nth-child(3) { white-space: nowrap; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: .4rem; }
+  .del { border: 0; background: none; color: var(--muted); padding: .2rem .4rem; }
+  .del:hover { color: var(--up); }
+  .actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
+  .actions label { display: inline-flex; align-items: center; gap: .4rem; border: 1px solid var(--line); border-radius: 8px; padding: .55rem .7rem; cursor: pointer; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+  @media print {
+    body { background: #fff; } .card { border: 0; padding: 0; }
+    #nuevo, .month button, .actions, .del, .noprint { display: none !important; }
+  }
 </style>
 </head>
 <body>
-<h1>Gastos</h1>
+<main>
+  <header>
+    <h1>FinMind</h1>
+    <div class="month">
+      <button type="button" id="prev" aria-label="Mes anterior">‹</button>
+      <input id="mes" type="month" aria-label="Mes">
+      <button type="button" id="next" aria-label="Mes siguiente">›</button>
+    </div>
+  </header>
 
-<form id="f">
-  <label>Nombre <input name="nombre" required></label>
-  <label>Monto <input name="monto" type="number" step="0.01" min="0.01" required></label>
-  <label>Fecha <input name="fecha" type="date" required></label>
-  <button>Agregar</button>
-</form>
+  <section class="card" id="nuevo">
+    <h2>Nuevo gasto</h2>
+    <form id="f">
+      <label>Nombre <input name="nombre" required placeholder="Ej. Supermercado"></label>
+      <label>Monto <input name="monto" type="number" step="0.01" min="0.01" required inputmode="decimal"></label>
+      <label>Categoría <select name="categoria"></select></label>
+      <label>Fecha <input name="fecha" type="date" required></label>
+      <button class="primary">Agregar</button>
+    </form>
+  </section>
 
-<div class="bar">
-  <label>Estado de cuenta de <input id="mes" type="month"></label>
-  <button id="print" type="button">Imprimir / PDF</button>
-  <button id="exp" type="button">Exportar respaldo</button>
-  <label>Importar respaldo <input id="imp" type="file" accept=".json"></label>
-</div>
+  <section class="stats">
+    <div class="card">
+      <div class="label" id="tituloTotal">Total del mes</div>
+      <div class="hero" id="hero"></div>
+      <div class="delta" id="delta"></div>
+    </div>
+    <div class="card">
+      <div class="label">Gastos registrados</div>
+      <div class="big" id="cuenta"></div>
+      <div class="delta" id="mayor"></div>
+    </div>
+  </section>
 
-<h2 id="titulo"></h2>
-<table>
-  <thead><tr><th>Fecha</th><th>Nombre</th><th class="num">Monto</th><th class="noprint"></th></tr></thead>
-  <tbody id="rows"></tbody>
-  <tfoot><tr><td colspan="2">Total</td><td class="num" id="total"></td><td class="noprint"></td></tr></tfoot>
-</table>
+  <section class="charts">
+    <div class="card">
+      <h2>Por categoría</h2>
+      <div id="porCat"></div>
+    </div>
+    <div class="card">
+      <h2>Últimos 6 meses</h2>
+      <div class="cols" id="cols"></div>
+      <div class="xlabels" id="xlabels" aria-hidden="true"></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2 id="titulo">Estado de cuenta</h2>
+    <table>
+      <thead><tr><th>Fecha</th><th>Nombre</th><th>Categoría</th><th class="num">Monto</th><th class="noprint"><span class="sr">Acciones</span></th></tr></thead>
+      <tbody id="rows"></tbody>
+      <tfoot><tr><td colspan="3">Total</td><td class="num" id="total"></td><td class="noprint"></td></tr></tfoot>
+    </table>
+    <div class="actions">
+      <button id="print" type="button">Imprimir / PDF</button>
+      <button id="exp" type="button">Exportar respaldo</button>
+      <label>Importar respaldo <input id="imp" type="file" accept=".json" class="sr"></label>
+    </div>
+  </section>
+</main>
 
 <script>
 const KEY = 'finmind-gastos';
+// Orden fijo: cada categoría tiene siempre el mismo color (--c0..--c7).
+const CATS = ['Comida', 'Transporte', 'Hogar', 'Servicios', 'Salud', 'Ocio', 'Compras', 'Otros'];
 // Datos en localStorage del navegador: usa "Exportar respaldo" de vez en cuando para no perderlos.
 let gastos = JSON.parse(localStorage.getItem(KEY) || '[]');
 const save = () => localStorage.setItem(KEY, JSON.stringify(gastos));
 const fmt = n => n.toLocaleString('es', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 // Suma en centavos para evitar errores de coma flotante.
 const total = list => list.reduce((s, g) => s + Math.round(g.monto * 100), 0) / 100;
+const cat = g => CATS.includes(g.categoria) ? g.categoria : 'Otros'; // gastos antiguos sin categoría
+const color = c => `var(--c${CATS.indexOf(c)})`;
+const addMonth = (ym, n) => { const [y, m] = ym.split('-').map(Number); const d = new Date(y, m - 1 + n, 1); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
+const mesNombre = (ym, opts) => { const [y, m] = ym.split('-').map(Number); return new Date(y, m - 1, 1).toLocaleDateString('es', opts); };
+const delMes = ym => gastos.filter(g => g.fecha.startsWith(ym));
 console.assert(total([{ monto: 0.1 }, { monto: 0.2 }]) === 0.3, 'total en centavos');
+console.assert(addMonth('2026-01', -1) === '2025-12' && addMonth('2026-12', 1) === '2027-01', 'addMonth');
 
 const $ = id => document.getElementById(id);
 const hoy = new Date().toLocaleDateString('sv'); // YYYY-MM-DD en hora local
 $('mes').value = hoy.slice(0, 7);
 f.fecha.value = hoy;
+f.categoria.innerHTML = CATS.map(c => `<option>${c}</option>`).join('');
 
 function render() {
-  const mes = $('mes').value;
-  const lista = gastos.filter(g => g.fecha.startsWith(mes)).sort((a, b) => a.fecha.localeCompare(b.fecha));
-  $('titulo').textContent = mes ? 'Estado de cuenta ' + mes : '';
+  const mes = $('mes').value || hoy.slice(0, 7);
+  const lista = delMes(mes).sort((a, b) => a.fecha.localeCompare(b.fecha));
+  const t = total(lista);
+  const mesLargo = mesNombre(mes, { month: 'long', year: 'numeric' });
+
+  // Resumen
+  $('tituloTotal').textContent = 'Total de ' + mesLargo;
+  $('hero').textContent = fmt(t);
+  const prev = total(delMes(addMonth(mes, -1)));
+  const prevNombre = mesNombre(addMonth(mes, -1), { month: 'long' });
+  $('delta').innerHTML = '';
+  if (prev > 0) {
+    const pct = Math.round((t - prev) / prev * 100);
+    const s = document.createElement('span');
+    s.className = pct > 0 ? 'up' : pct < 0 ? 'down' : '';
+    s.textContent = (pct > 0 ? '▲ ' : pct < 0 ? '▼ ' : '') + Math.abs(pct) + '%';
+    $('delta').append(s, ` ${pct > 0 ? 'más' : pct < 0 ? 'menos' : 'igual'} que ${prevNombre} (${fmt(prev)})`);
+  } else $('delta').textContent = `Sin gastos en ${prevNombre}`;
+  $('cuenta').textContent = lista.length;
+  const mayor = lista.reduce((a, g) => !a || g.monto > a.monto ? g : a, null);
+  $('mayor').textContent = mayor ? `Mayor: ${mayor.nombre} (${fmt(mayor.monto)})` : '';
+
+  // Por categoría: barras horizontales ordenadas de mayor a menor
+  const porCat = CATS.map(c => [c, total(lista.filter(g => cat(g) === c))]).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+  const max = porCat[0]?.[1] || 1;
+  $('porCat').innerHTML = porCat.length ? porCat.map(([c, v]) =>
+    `<div class="hbar" title="${c}: ${fmt(v)} (${Math.round(v / t * 100)}%)">
+       <span><span class="dot" style="background:${color(c)}"></span>${c}</span>
+       <div class="track"><div class="fill" style="width:${v / max * 100}%;background:${color(c)}"></div></div>
+       <span class="v">${fmt(v)}</span>
+     </div>`).join('') : '<p class="empty">Aún no hay gastos este mes.</p>';
+
+  // Últimos 6 meses: columnas, el mes elegido resaltado; clic para ir a ese mes
+  const meses = [-5, -4, -3, -2, -1, 0].map(n => addMonth(mes, n));
+  const tot = meses.map(m => total(delMes(m)));
+  const maxM = Math.max(...tot) || 1;
+  $('cols').innerHTML = meses.map((m, i) =>
+    `<button type="button" class="col${m === mes ? ' sel' : ''}" data-m="${m}" title="${mesNombre(m, { month: 'long', year: 'numeric' })}: ${fmt(tot[i])}" aria-label="${mesNombre(m, { month: 'long', year: 'numeric' })}: ${fmt(tot[i])}">
+       <span class="v">${tot[i] ? fmt(tot[i]) : ''}</span>
+       <span class="bar" style="height:${tot[i] / maxM * 75}%"></span>
+     </button>`).join('');
+  $('xlabels').innerHTML = meses.map(m => `<span>${mesNombre(m, { month: 'short' })}</span>`).join('');
+
+  // Estado de cuenta
+  $('titulo').textContent = 'Estado de cuenta · ' + mesLargo;
   $('rows').innerHTML = '';
   for (const g of lista) {
     const tr = $('rows').insertRow();
-    tr.insertCell().textContent = g.fecha;
+    tr.insertCell().textContent = g.fecha.slice(8) + '/' + g.fecha.slice(5, 7);
     tr.insertCell().textContent = g.nombre;
+    tr.insertCell().innerHTML = `<span class="dot" style="background:${color(cat(g))}"></span>${cat(g)}`;
     const m = tr.insertCell(); m.textContent = fmt(g.monto); m.className = 'num';
-    const d = tr.insertCell(); d.className = 'noprint';
+    const d = tr.insertCell(); d.className = 'noprint num';
     const b = document.createElement('button');
     b.className = 'del'; b.textContent = '✕'; b.title = 'Eliminar'; b.setAttribute('aria-label', 'Eliminar ' + g.nombre);
     b.onclick = () => { if (confirm('¿Eliminar "' + g.nombre + '"?')) { gastos = gastos.filter(x => x.id !== g.id); save(); render(); } };
     d.append(b);
   }
-  $('total').textContent = fmt(total(lista));
+  $('total').textContent = fmt(t);
 }
 
 f.onsubmit = e => {
   e.preventDefault();
-  gastos.push({ id: Date.now(), nombre: f.nombre.value.trim(), monto: Number(f.monto.value), fecha: f.fecha.value });
+  gastos.push({ id: Date.now(), nombre: f.nombre.value.trim(), monto: Number(f.monto.value), categoria: f.categoria.value, fecha: f.fecha.value });
   save();
   $('mes').value = f.fecha.value.slice(0, 7);
   f.nombre.value = ''; f.monto.value = ''; f.nombre.focus();
   render();
 };
+const irA = ym => { $('mes').value = ym; render(); };
 $('mes').onchange = render;
+$('prev').onclick = () => irA(addMonth($('mes').value || hoy.slice(0, 7), -1));
+$('next').onclick = () => irA(addMonth($('mes').value || hoy.slice(0, 7), 1));
+$('cols').onclick = e => { const c = e.target.closest('.col'); if (c) irA(c.dataset.m); };
 $('print').onclick = () => window.print();
 $('exp').onclick = () => {
   const a = document.createElement('a');
