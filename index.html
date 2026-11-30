@@ -9,7 +9,7 @@
     color-scheme: light;
     --page: #f9f9f7; --card: #fcfcfb; --ink: #0b0b0b; --ink2: #52514e; --muted: #898781;
     --line: #e1e0d9; --ring: rgba(11,11,11,.10); --accent: #2a78d6; --accent-soft: #86b6ef;
-    --up: #d03b3b; --down: #006300;
+    --up: #d03b3b; --down: #006300; --crit: #d03b3b;
     --c0: #2a78d6; --c1: #eb6834; --c2: #1baf7a; --c3: #eda100; --c4: #e87ba4; --c5: #008300; --c6: #6250d6; --c7: #e34948;
   }
   @media (prefers-color-scheme: dark) {
@@ -76,11 +76,27 @@
   .del:hover { color: var(--up); }
   .actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
   .actions label { display: inline-flex; align-items: center; gap: .4rem; border: 1px solid var(--line); border-radius: 8px; padding: .55rem .7rem; cursor: pointer; }
+  /* Aviso de respaldo */
+  .aviso { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .75rem; border-left: 4px solid #fab219; }
+  /* Presupuestos: medidor gastado / límite */
+  .meter { display: grid; grid-template-columns: 6.5rem 1fr; gap: .2rem .5rem; padding: .35rem 0; font-size: .85rem; }
+  .meter .track { height: 8px; border-radius: 4px; background: var(--line); align-self: center; }
+  .meter .fill { height: 100%; border-radius: 4px; }
+  .meter .v { grid-column: 2; font-size: .78rem; color: var(--ink2); font-variant-numeric: tabular-nums; }
+  .meter.over .fill { background: var(--crit) !important; }
+  .meter.over .v strong { color: var(--crit); }
+  .head { display: flex; justify-content: space-between; align-items: baseline; gap: .5rem; }
+  .head button { padding: .35rem .6rem; font-size: .85rem; }
+  dialog { background: var(--card); color: var(--ink); border: 1px solid var(--ring); border-radius: 14px; padding: 1.25rem; width: min(26rem, 92vw); }
+  dialog::backdrop { background: rgba(0,0,0,.4); }
+  dialog form { display: grid; grid-template-columns: 1fr 9rem; gap: .5rem .75rem; align-items: center; }
+  dialog p, dialog .actions { grid-column: 1 / -1; margin: 0; }
+  dialog .actions { justify-content: flex-end; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 
   @media print {
     body { background: #fff; } .card { border: 0; padding: 0; }
-    #nuevo, .month button, .actions, .del, .noprint { display: none !important; }
+    #nuevo, #aviso, .month button, .actions, .head button, .del, .noprint { display: none !important; }
   }
 </style>
 </head>
@@ -94,6 +110,11 @@
       <button type="button" id="next" aria-label="Mes siguiente">›</button>
     </div>
   </header>
+
+  <section class="card aviso" id="aviso" hidden>
+    <span id="avisoTxt"></span>
+    <button type="button" class="primary" id="avisoBtn">Exportar respaldo ahora</button>
+  </section>
 
   <section class="card" id="nuevo">
     <h2>Nuevo gasto</h2>
@@ -117,6 +138,11 @@
       <div class="big" id="cuenta"></div>
       <div class="delta" id="mayor"></div>
     </div>
+  </section>
+
+  <section class="card">
+    <div class="head"><h2>Presupuesto del mes</h2><button type="button" id="editPres">Editar presupuestos</button></div>
+    <div id="pres"></div>
   </section>
 
   <section class="charts">
@@ -146,6 +172,18 @@
   </section>
 </main>
 
+<dialog id="dlg" aria-labelledby="dlgTitulo">
+  <form id="fp" method="dialog">
+    <h2 id="dlgTitulo" style="grid-column:1/-1;margin:0">Límite mensual por categoría</h2>
+    <p class="empty">Deja vacío para no poner límite. Aplica a todos los meses.</p>
+    <div id="presInputs" style="display:contents"></div>
+    <div class="actions">
+      <button type="button" id="cancelPres">Cancelar</button>
+      <button class="primary">Guardar</button>
+    </div>
+  </form>
+</dialog>
+
 <script>
 const KEY = 'finmind-gastos';
 // Orden fijo: cada categoría tiene siempre el mismo color (--c0..--c7).
@@ -153,6 +191,9 @@ const CATS = ['Comida', 'Transporte', 'Hogar', 'Servicios', 'Salud', 'Ocio', 'Co
 // Datos en localStorage del navegador: usa "Exportar respaldo" de vez en cuando para no perderlos.
 let gastos = JSON.parse(localStorage.getItem(KEY) || '[]');
 const save = () => localStorage.setItem(KEY, JSON.stringify(gastos));
+let pres = JSON.parse(localStorage.getItem('finmind-presupuestos') || '{}'); // { Comida: 1500, ... }
+const savePres = () => localStorage.setItem('finmind-presupuestos', JSON.stringify(pres));
+const DIAS_AVISO = 30;
 const fmt = n => n.toLocaleString('es', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 // Suma en centavos para evitar errores de coma flotante.
 const total = list => list.reduce((s, g) => s + Math.round(g.monto * 100), 0) / 100;
@@ -162,6 +203,7 @@ const addMonth = (ym, n) => { const [y, m] = ym.split('-').map(Number); const d 
 const mesNombre = (ym, opts) => { const [y, m] = ym.split('-').map(Number); return new Date(y, m - 1, 1).toLocaleDateString('es', opts); };
 const delMes = ym => gastos.filter(g => g.fecha.startsWith(ym));
 console.assert(total([{ monto: 0.1 }, { monto: 0.2 }]) === 0.3, 'total en centavos');
+console.assert(total([{ monto: 0.3 }, { monto: -0.1 }]) === 0.2, 'resta en centavos');
 console.assert(addMonth('2026-01', -1) === '2025-12' && addMonth('2026-12', 1) === '2027-01', 'addMonth');
 
 const $ = id => document.getElementById(id);
@@ -192,6 +234,26 @@ function render() {
   $('cuenta').textContent = lista.length;
   const mayor = lista.reduce((a, g) => !a || g.monto > a.monto ? g : a, null);
   $('mayor').textContent = mayor ? `Mayor: ${mayor.nombre} (${fmt(mayor.monto)})` : '';
+
+  // Aviso de respaldo
+  const ult = localStorage.getItem('finmind-respaldo');
+  const dias = ult ? Math.floor((Date.now() - Date.parse(ult)) / 864e5) : null;
+  $('aviso').hidden = !(gastos.length && (dias === null || dias >= DIAS_AVISO));
+  $('avisoTxt').textContent = dias === null
+    ? '⚠ Aún no has exportado un respaldo. Tus gastos solo están guardados en este navegador.'
+    : `⚠ Tu último respaldo fue hace ${dias} días.`;
+
+  // Presupuestos: gastado vs límite por categoría
+  const conPres = CATS.filter(c => pres[c] > 0);
+  $('pres').innerHTML = conPres.length ? conPres.map(c => {
+    const b = pres[c], g = total(lista.filter(x => cat(x) === c)), resto = total([{ monto: b }, { monto: -g }]);
+    const over = resto < 0;
+    return `<div class="meter${over ? ' over' : ''}" title="${c}: ${fmt(g)} de ${fmt(b)}">
+      <span><span class="dot" style="background:${color(c)}"></span>${c}</span>
+      <div class="track"><div class="fill" style="width:${Math.min(100, g / b * 100)}%;background:${color(c)}"></div></div>
+      <span class="v">${over ? `<strong>⚠ Excedido por ${fmt(-resto)}</strong> · ` : ''}${fmt(g)} de ${fmt(b)} · ${Math.round(g / b * 100)}%${over ? '' : ` · quedan ${fmt(resto)}`}</span>
+    </div>`;
+  }).join('') : '<p class="empty">Define un límite mensual por categoría para ver cuánto te queda.</p>';
 
   // Por categoría: barras horizontales ordenadas de mayor a menor
   const porCat = CATS.map(c => [c, total(lista.filter(g => cat(g) === c))]).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
@@ -246,18 +308,38 @@ $('prev').onclick = () => irA(addMonth($('mes').value || hoy.slice(0, 7), -1));
 $('next').onclick = () => irA(addMonth($('mes').value || hoy.slice(0, 7), 1));
 $('cols').onclick = e => { const c = e.target.closest('.col'); if (c) irA(c.dataset.m); };
 $('print').onclick = () => window.print();
-$('exp').onclick = () => {
+$('editPres').onclick = () => {
+  $('presInputs').innerHTML = CATS.map((c, i) =>
+    `<label for="p${i}"><span class="dot" style="background:${color(c)}"></span>${c}</label>
+     <input id="p${i}" name="${c}" type="number" step="0.01" min="0" inputmode="decimal" value="${pres[c] ?? ''}">`).join('');
+  $('dlg').showModal();
+};
+$('cancelPres').onclick = () => $('dlg').close();
+$('fp').onsubmit = () => { // method="dialog" cierra el diálogo solo
+  pres = {};
+  for (const c of CATS) { const v = Number($('fp').elements[c].value); if (v > 0) pres[c] = v; }
+  savePres(); render();
+};
+$('exp').onclick = $('avisoBtn').onclick = () => {
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([JSON.stringify(gastos, null, 2)], { type: 'application/json' }));
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({ gastos, presupuestos: pres }, null, 2)], { type: 'application/json' }));
   a.download = 'gastos-' + hoy + '.json';
   a.click();
+  localStorage.setItem('finmind-respaldo', new Date().toISOString());
+  render();
 };
 $('imp').onchange = async e => {
   try {
     const data = JSON.parse(await e.target.files[0].text());
-    if (!Array.isArray(data) || !data.every(g => g.nombre && g.fecha && typeof g.monto === 'number')) throw 0;
-    if (confirm('Esto reemplaza tus ' + gastos.length + ' gastos actuales por ' + data.length + ' del respaldo. ¿Continuar?')) {
-      gastos = data; save(); render();
+    // Acepta el formato viejo (solo lista de gastos) y el nuevo ({ gastos, presupuestos }).
+    const g = Array.isArray(data) ? data : data?.gastos;
+    const p = Array.isArray(data) ? null : data?.presupuestos ?? {};
+    if (!Array.isArray(g) || !g.every(x => x.nombre && x.fecha && typeof x.monto === 'number')) throw 0;
+    if (p && (typeof p !== 'object' || !Object.entries(p).every(([k, v]) => CATS.includes(k) && typeof v === 'number' && v > 0))) throw 0;
+    if (confirm('Esto reemplaza tus ' + gastos.length + ' gastos actuales por ' + g.length + ' del respaldo' + (p ? ' (y tus presupuestos)' : '') + '. ¿Continuar?')) {
+      gastos = g; save();
+      if (p) { pres = p; savePres(); }
+      render();
     }
   } catch { alert('Archivo de respaldo inválido.'); }
   e.target.value = '';
