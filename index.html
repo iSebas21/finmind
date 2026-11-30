@@ -37,7 +37,12 @@
 
   #f { display: grid; grid-template-columns: 2fr 1fr 1.3fr 1.3fr auto; gap: .5rem; align-items: end; }
   #f label { display: grid; gap: .25rem; font-size: .8rem; color: var(--ink2); }
-  @media (max-width: 640px) { #f { grid-template-columns: 1fr 1fr; } #f label:first-child, #f button { grid-column: 1 / -1; } }
+  #f .btns { display: flex; gap: .5rem; }
+  #f .btns button { flex: 1; }
+  #f label.check { grid-column: 1 / -1; display: flex; align-items: center; gap: .45rem; font-size: .85rem; }
+  #f label.check input { width: 1.05rem; height: 1.05rem; accent-color: var(--accent); }
+  @media (max-width: 640px) { #f { grid-template-columns: 1fr 1fr; } #f label:first-child, #f .btns { grid-column: 1 / -1; } }
+  .rec { color: var(--muted); margin-left: .3rem; }
 
   .stats { display: grid; grid-template-columns: 2fr 1fr; gap: 1rem; }
   .label { font-size: .85rem; color: var(--ink2); }
@@ -117,13 +122,17 @@
   </section>
 
   <section class="card" id="nuevo">
-    <h2>Nuevo gasto</h2>
+    <h2 id="formTitulo">Nuevo gasto</h2>
     <form id="f">
       <label>Nombre <input name="nombre" required placeholder="Ej. Supermercado"></label>
       <label>Monto <input name="monto" type="number" step="0.01" min="0.01" required inputmode="decimal"></label>
       <label>Categoría <select name="categoria"></select></label>
       <label>Fecha <input name="fecha" type="date" required></label>
-      <button class="primary">Agregar</button>
+      <div class="btns">
+        <button type="button" id="cancelEdit" hidden>Cancelar</button>
+        <button class="primary" id="guardar">Agregar</button>
+      </div>
+      <label class="check"><input type="checkbox" name="recurrente"> Repetir cada mes (renta, internet, suscripciones…)</label>
     </form>
   </section>
 
@@ -206,11 +215,51 @@ console.assert(total([{ monto: 0.1 }, { monto: 0.2 }]) === 0.3, 'total en centav
 console.assert(total([{ monto: 0.3 }, { monto: -0.1 }]) === 0.2, 'resta en centavos');
 console.assert(addMonth('2026-01', -1) === '2025-12' && addMonth('2026-12', 1) === '2027-01', 'addMonth');
 
+// Recurrentes: solo la copia más reciente lleva `recurrente: true` ("se repite el mes siguiente").
+// Al abrir la app se crean las copias que falten hasta el mes `hasta`; quitar la marca o borrar la última detiene la serie.
+function generar(list, hasta) {
+  let cambio = true;
+  while (cambio) {
+    cambio = false;
+    for (const g of [...list]) {
+      const ym = g.fecha.slice(0, 7);
+      if (!g.recurrente || ym >= hasta) continue;
+      const sig = addMonth(ym, 1), dia = g.dia || Number(g.fecha.slice(8));
+      g.recurrente = false;
+      cambio = true;
+      const ya = list.find(x => x.fecha.startsWith(sig) && x.nombre === g.nombre); // no duplicar si ya existe
+      if (ya) { ya.recurrente = true; ya.dia ??= dia; continue; }
+      const [y, m] = sig.split('-').map(Number);
+      const d = Math.min(dia, new Date(y, m, 0).getDate()); // 31 → 28/30 según el mes
+      list.push({ id: Date.now() + Math.random(), nombre: g.nombre, monto: g.monto, categoria: g.categoria, fecha: sig + '-' + String(d).padStart(2, '0'), recurrente: true, dia });
+    }
+  }
+}
+{
+  const t = [{ nombre: 'Renta', monto: 900, fecha: '2026-01-31', recurrente: true }];
+  generar(t, '2026-03');
+  console.assert(t.map(g => g.fecha).join() === '2026-01-31,2026-02-28,2026-03-31' && t.filter(g => g.recurrente).length === 1, 'generar recurrentes');
+}
+
 const $ = id => document.getElementById(id);
 const hoy = new Date().toLocaleDateString('sv'); // YYYY-MM-DD en hora local
 $('mes').value = hoy.slice(0, 7);
 f.fecha.value = hoy;
 f.categoria.innerHTML = CATS.map(c => `<option>${c}</option>`).join('');
+generar(gastos, hoy.slice(0, 7)); save();
+
+let editId = null;
+function editar(g) {
+  editId = g.id;
+  f.nombre.value = g.nombre; f.monto.value = g.monto; f.categoria.value = cat(g); f.fecha.value = g.fecha; f.recurrente.checked = !!g.recurrente;
+  $('formTitulo').textContent = 'Editar gasto'; $('guardar').textContent = 'Guardar cambios'; $('cancelEdit').hidden = false;
+  $('nuevo').scrollIntoView({ behavior: 'smooth' }); f.nombre.focus({ preventScroll: true });
+}
+function limpiarForm() {
+  editId = null;
+  f.nombre.value = ''; f.monto.value = ''; f.recurrente.checked = false;
+  $('formTitulo').textContent = 'Nuevo gasto'; $('guardar').textContent = 'Agregar'; $('cancelEdit').hidden = true;
+}
 
 function render() {
   const mes = $('mes').value || hoy.slice(0, 7);
@@ -282,24 +331,38 @@ function render() {
   for (const g of lista) {
     const tr = $('rows').insertRow();
     tr.insertCell().textContent = g.fecha.slice(8) + '/' + g.fecha.slice(5, 7);
-    tr.insertCell().textContent = g.nombre;
+    const n = tr.insertCell(); n.textContent = g.nombre;
+    if (g.recurrente) n.insertAdjacentHTML('beforeend', '<span class="rec" title="Se repite cada mes" aria-label="Se repite cada mes">↻</span>');
     tr.insertCell().innerHTML = `<span class="dot" style="background:${color(cat(g))}"></span>${cat(g)}`;
     const m = tr.insertCell(); m.textContent = fmt(g.monto); m.className = 'num';
     const d = tr.insertCell(); d.className = 'noprint num';
+    const e = document.createElement('button');
+    e.className = 'del'; e.textContent = '✎'; e.title = 'Editar'; e.setAttribute('aria-label', 'Editar ' + g.nombre);
+    e.onclick = () => editar(g);
     const b = document.createElement('button');
     b.className = 'del'; b.textContent = '✕'; b.title = 'Eliminar'; b.setAttribute('aria-label', 'Eliminar ' + g.nombre);
-    b.onclick = () => { if (confirm('¿Eliminar "' + g.nombre + '"?')) { gastos = gastos.filter(x => x.id !== g.id); save(); render(); } };
-    d.append(b);
+    b.onclick = () => {
+      if (!confirm('¿Eliminar "' + g.nombre + '"?' + (g.recurrente ? ' También dejará de repetirse cada mes.' : ''))) return;
+      gastos = gastos.filter(x => x.id !== g.id); save();
+      if (editId === g.id) limpiarForm();
+      render();
+    };
+    d.style.whiteSpace = 'nowrap';
+    d.append(e, b);
   }
   $('total').textContent = fmt(t);
 }
 
 f.onsubmit = e => {
   e.preventDefault();
-  gastos.push({ id: Date.now(), nombre: f.nombre.value.trim(), monto: Number(f.monto.value), categoria: f.categoria.value, fecha: f.fecha.value });
+  const datos = { nombre: f.nombre.value.trim(), monto: Number(f.monto.value), categoria: f.categoria.value, fecha: f.fecha.value,
+                  recurrente: f.recurrente.checked, dia: f.recurrente.checked ? Number(f.fecha.value.slice(8)) : undefined };
+  const g = gastos.find(x => x.id === editId);
+  if (g) Object.assign(g, datos); else gastos.push({ id: Date.now(), ...datos });
+  generar(gastos, hoy.slice(0, 7));
   save();
   $('mes').value = f.fecha.value.slice(0, 7);
-  f.nombre.value = ''; f.monto.value = ''; f.nombre.focus();
+  limpiarForm(); f.nombre.focus();
   render();
 };
 const irA = ym => { $('mes').value = ym; render(); };
@@ -314,6 +377,7 @@ $('editPres').onclick = () => {
      <input id="p${i}" name="${c}" type="number" step="0.01" min="0" inputmode="decimal" value="${pres[c] ?? ''}">`).join('');
   $('dlg').showModal();
 };
+$('cancelEdit').onclick = limpiarForm;
 $('cancelPres').onclick = () => $('dlg').close();
 $('fp').onsubmit = () => { // method="dialog" cierra el diálogo solo
   pres = {};
