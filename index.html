@@ -33,6 +33,8 @@
   button { cursor: pointer; }
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
   .month { display: flex; align-items: center; gap: .35rem; }
+  .nube { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; font-size: .8rem; color: var(--ink2); margin-right: auto; }
+  .nube button { padding: .35rem .6rem; font-size: .8rem; }
   .month button { padding: .55rem .8rem; }
 
   #f { display: grid; grid-template-columns: 2fr 1fr 1.3fr 1.3fr auto; gap: .5rem; align-items: end; }
@@ -106,7 +108,7 @@
 
   @media print {
     body { background: #fff; } .card { border: 0; padding: 0; }
-    #nuevo, #aviso, .month button, .actions, .head button, .del, .noprint { display: none !important; }
+    #nuevo, #aviso, #nube, .month button, .actions, .head button, .del, .noprint { display: none !important; }
   }
 </style>
 </head>
@@ -114,6 +116,7 @@
 <main>
   <header>
     <h1>FinMind</h1>
+    <div id="nube" class="nube noprint" aria-live="polite"></div>
     <div class="month">
       <button type="button" id="prev" aria-label="Mes anterior">‹</button>
       <input id="mes" type="month" aria-label="Mes">
@@ -212,9 +215,10 @@ const KEY = 'finmind-gastos';
 const CATS = ['Comida', 'Transporte', 'Hogar', 'Servicios', 'Salud', 'Ocio', 'Compras', 'Otros'];
 // Datos en localStorage del navegador: usa "Exportar respaldo" de vez en cuando para no perderlos.
 let gastos = JSON.parse(localStorage.getItem(KEY) || '[]');
-const save = () => localStorage.setItem(KEY, JSON.stringify(gastos));
+// window.nube la define el módulo de Firebase (abajo) para subir los cambios si hay sesión iniciada.
+const save = () => { localStorage.setItem(KEY, JSON.stringify(gastos)); window.nube?.(); };
 let pres = JSON.parse(localStorage.getItem('finmind-presupuestos') || '{}'); // { Comida: 1500, ... }
-const savePres = () => localStorage.setItem('finmind-presupuestos', JSON.stringify(pres));
+const savePres = () => { localStorage.setItem('finmind-presupuestos', JSON.stringify(pres)); window.nube?.(); };
 const DIAS_AVISO = 30;
 const fmt = n => n.toLocaleString('es', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 // Suma en centavos para evitar errores de coma flotante.
@@ -233,7 +237,7 @@ console.assert(addMonth('2026-01', -1) === '2025-12' && addMonth('2026-12', 1) =
 // Recurrentes: solo la copia más reciente lleva `recurrente: true` ("se repite el mes siguiente").
 // Al abrir la app se crean las copias que falten hasta el mes `hasta`; quitar la marca o borrar la última detiene la serie.
 function generar(list, hasta) {
-  let cambio = true;
+  let cambio = true, hubo = false;
   while (cambio) {
     cambio = false;
     for (const g of [...list]) {
@@ -241,7 +245,7 @@ function generar(list, hasta) {
       if (!g.recurrente || ym >= hasta) continue;
       const sig = addMonth(ym, 1), dia = g.dia || Number(g.fecha.slice(8));
       g.recurrente = false;
-      cambio = true;
+      cambio = hubo = true;
       const ya = list.find(x => x.fecha.startsWith(sig) && x.nombre === g.nombre); // no duplicar si ya existe
       if (ya) { ya.recurrente = true; ya.dia ??= dia; continue; }
       const [y, m] = sig.split('-').map(Number);
@@ -249,6 +253,7 @@ function generar(list, hasta) {
       list.push({ id: Date.now() + Math.random(), nombre: g.nombre, monto: g.monto, categoria: g.categoria, fecha: sig + '-' + String(d).padStart(2, '0'), recurrente: true, dia });
     }
   }
+  return hubo;
 }
 {
   const t = [{ nombre: 'Renta', monto: 900, fecha: '2026-01-31', recurrente: true }];
@@ -261,7 +266,20 @@ const hoy = new Date().toLocaleDateString('sv'); // YYYY-MM-DD en hora local
 $('mes').value = hoy.slice(0, 7);
 f.fecha.value = hoy;
 f.categoria.innerHTML = CATS.map(c => `<option>${c}</option>`).join('');
-generar(gastos, hoy.slice(0, 7)); save();
+if (generar(gastos, hoy.slice(0, 7))) save();
+
+// Puente con el módulo de Firebase: leer los datos actuales y reemplazarlos por los de la nube.
+window.app = {
+  datos: () => ({ gastos, presupuestos: pres }),
+  aplicarRemoto(d) {
+    gastos = Array.isArray(d.gastos) ? d.gastos : [];
+    pres = d.presupuestos || {};
+    localStorage.setItem(KEY, JSON.stringify(gastos));
+    localStorage.setItem('finmind-presupuestos', JSON.stringify(pres));
+    if (generar(gastos, hoy.slice(0, 7))) save();
+    render();
+  },
+};
 
 let editId = null;
 function editar(g) {
@@ -303,7 +321,7 @@ function render() {
   // Aviso de respaldo
   const ult = localStorage.getItem('finmind-respaldo');
   const dias = ult ? Math.floor((Date.now() - Date.parse(ult)) / 864e5) : null;
-  $('aviso').hidden = !(gastos.length && (dias === null || dias >= DIAS_AVISO));
+  $('aviso').hidden = !!window.enNube || !(gastos.length && (dias === null || dias >= DIAS_AVISO));
   $('avisoTxt').textContent = dias === null
     ? '⚠ Aún no has exportado un respaldo. Tus gastos solo están guardados en este navegador.'
     : `⚠ Tu último respaldo fue hace ${dias} días.`;
@@ -439,6 +457,85 @@ $('imp').onchange = async e => {
   e.target.value = '';
 };
 render();
+</script>
+
+<script type="module">
+// Sincronización con Firebase: inicio de sesión con Google y un documento por usuario en Firestore (usuarios/{uid}).
+// Si el SDK no carga (sin internet), la app sigue funcionando solo con localStorage.
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
+import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
+import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, onSnapshot, setDoc } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
+
+// Esta configuración es pública por diseño: lo que protege los datos son las reglas de Firestore (firestore.rules).
+const fb = initializeApp({
+  apiKey: 'AIzaSyBnbl3ym5-00VN9jnUTOeEMwPgpSWnDqWE',
+  authDomain: 'finmind-81a43.firebaseapp.com',
+  projectId: 'finmind-81a43',
+  storageBucket: 'finmind-81a43.firebasestorage.app',
+  messagingSenderId: '381151943370',
+  appId: '1:381151943370:web:f6b9a45b119e321436f233',
+});
+const auth = getAuth(fb);
+// Caché local persistente: funciona sin conexión y sube los cambios al reconectar.
+const db = initializeFirestore(fb, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }), ignoreUndefinedProperties: true });
+
+const ui = document.getElementById('nube');
+let ref = null, sesionResuelta = false, dejarDeEscuchar = null, timer;
+
+function pintar(user, txt) {
+  ui.replaceChildren();
+  const b = document.createElement('button');
+  b.type = 'button';
+  if (!user) {
+    b.textContent = 'Iniciar sesión con Google para sincronizar';
+    b.onclick = () => signInWithPopup(auth, new GoogleAuthProvider()).catch(e => {
+      if (!['auth/popup-closed-by-user', 'auth/cancelled-popup-request'].includes(e.code)) alert('No se pudo iniciar sesión: ' + e.code);
+    });
+    return ui.append(b);
+  }
+  const s = document.createElement('span');
+  s.textContent = txt + ' · ' + user.email;
+  b.textContent = 'Cerrar sesión';
+  b.onclick = () => signOut(auth);
+  ui.append(s, b);
+}
+
+// shortcut: todo en un documento (límite 1 MB ≈ 10.000 gastos) y gana el último guardado; pasar a un documento por gasto si se acerca al límite.
+window.nube = () => {
+  if (!ref) { if (sesionResuelta) localStorage.setItem('finmind-pendiente', '1'); return; } // cambios hechos sin sesión
+  clearTimeout(timer);
+  timer = setTimeout(() => setDoc(ref, window.app.datos()).catch(e => pintar(auth.currentUser, '⚠ Error al guardar en la nube (' + e.code + ')')));
+};
+
+onAuthStateChanged(auth, user => {
+  dejarDeEscuchar?.(); ref = null; sesionResuelta = true;
+  window.enNube = !!user;
+  if (!user) { pintar(null); render(); return; }
+  pintar(user, '☁ Conectando…');
+  const r = doc(db, 'usuarios', user.uid);
+  let primero = true;
+  dejarDeEscuchar = onSnapshot(r, { includeMetadataChanges: true }, snap => {
+    if (primero) {
+      if (!snap.exists() && snap.metadata.fromCache) return; // esperar al servidor antes de decidir que no hay datos
+      primero = false;
+      ref = r;
+      const remoto = snap.exists() ? snap.data() : {};
+      // Primera vez en este navegador, o cambios hechos sin sesión: juntar lo local con la nube (lo local gana si hay el mismo id).
+      if (localStorage.getItem('finmind-uid') !== user.uid || localStorage.getItem('finmind-pendiente')) {
+        const local = window.app.datos();
+        const porId = new Map((remoto.gastos || []).map(g => [g.id, g]));
+        for (const g of local.gastos) porId.set(g.id, g);
+        localStorage.setItem('finmind-uid', user.uid);
+        localStorage.removeItem('finmind-pendiente');
+        window.app.aplicarRemoto({ gastos: [...porId.values()], presupuestos: { ...remoto.presupuestos, ...local.presupuestos } });
+        window.nube();
+        return;
+      }
+    }
+    if (snap.exists() && !snap.metadata.hasPendingWrites) window.app.aplicarRemoto(snap.data());
+    pintar(user, snap.metadata.hasPendingWrites ? '☁ Guardando…' : snap.metadata.fromCache ? '☁ Sin conexión, se sincronizará' : '☁ Sincronizado');
+  }, e => pintar(user, '⚠ Error de sincronización (' + e.code + ')'));
+});
 </script>
 </body>
 </html>
