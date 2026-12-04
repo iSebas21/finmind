@@ -22,6 +22,7 @@
     }
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; } /* que un display: flex no le gane al atributo hidden */
   body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--page); color: var(--ink); margin: 0; }
   main { max-width: 760px; margin: 0 auto; padding: 1.25rem 1rem 3rem; display: grid; gap: 1rem; }
   header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .75rem; }
@@ -89,6 +90,12 @@
   .actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
   .actions label { display: inline-flex; align-items: center; gap: .4rem; border: 1px solid var(--line); border-radius: 8px; padding: .55rem .7rem; cursor: pointer; }
   /* Aviso de respaldo */
+  .alertas { border-left: 4px solid #fab219; }
+  .alerta { padding: .75rem 0; border-top: 1px solid var(--line); }
+  .alerta:first-child { border-top: 0; padding-top: 0; }
+  .alerta p { margin: .35rem 0 0; font-size: .9rem; }
+  .alerta ul { margin: .3rem 0 0; padding-left: 1.2rem; font-size: .88rem; color: var(--ink2); }
+  .alerta li { margin: .15rem 0; }
   .aviso { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .75rem; border-left: 4px solid #fab219; }
   /* Presupuestos: medidor gastado / límite */
   .meter { display: grid; grid-template-columns: 6.5rem 1fr; gap: .2rem .5rem; padding: .35rem 0; font-size: .85rem; }
@@ -108,7 +115,7 @@
 
   @media print {
     body { background: #fff; } .card { border: 0; padding: 0; }
-    #nuevo, #aviso, #nube, .month button, .actions, .head button, .del, .noprint { display: none !important; }
+    #nuevo, #aviso, #alertas, #nube, .month button, .actions, .head button, .del, .noprint { display: none !important; }
   }
 </style>
 </head>
@@ -123,6 +130,11 @@
       <button type="button" id="next" aria-label="Mes siguiente">›</button>
     </div>
   </header>
+
+  <section class="card alertas" id="alertas" hidden aria-live="polite">
+    <h2>⚠ Ojo con estos gastos</h2>
+    <div id="alertasLista"></div>
+  </section>
 
   <section class="card aviso" id="aviso" hidden>
     <span id="avisoTxt"></span>
@@ -261,6 +273,72 @@ function generar(list, hasta) {
   console.assert(t.map(g => g.fecha).join() === '2026-01-31,2026-02-28,2026-03-31' && t.filter(g => g.recurrente).length === 1, 'generar recurrentes');
 }
 
+// Detección de gastos acelerados, por categoría, a la fecha `hoyStr`:
+//  1) Últimos 7 días ≥ 1.5× tu promedio semanal (de hasta 8 semanas anteriores; pide al menos 3 de historial y 2 gastos recientes).
+//     Se excluyen los recurrentes (llevan `dia`): una renta mensual siempre parecería un "pico" en su semana.
+//  2) Con presupuesto: si al ritmo de este mes terminarías pasándote del límite (desde el día 5, para no alarmar temprano).
+const VECES = 1.5;
+const CONSEJOS = {
+  Comida: ['Planea las comidas de la semana y haz una sola lista de súper; compra solo lo que está en la lista.',
+           'Cocina porciones dobles y guarda para otro día: es lo que más reduce los pedidos a domicilio.',
+           'Lleva comida o un snack cuando salgas para no comprar por impulso.'],
+  Transporte: ['Agrupa tus pendientes en un solo viaje en lugar de varios cortos.',
+               'Antes de pedir taxi o Uber, revisa si hay transporte público o alguien con quien compartir el viaje.',
+               'Si te mueves seguido por la misma ruta, compara si un pase o tarjeta mensual sale más barato.'],
+  Hogar: ['Antes de comprar algo para la casa, espera 48 horas para ver si de verdad lo necesitas.',
+          'Compara precios en al menos 2 o 3 tiendas antes de una compra grande.',
+          'Repara o reutiliza antes de reemplazar.'],
+  Servicios: ['Revisa tu plan de celular e internet: quizá pagas por más datos o velocidad de los que usas.',
+              'Desconecta aparatos que no uses y apaga luces: baja el recibo de luz.',
+              'Revisa suscripciones que ya no usas y cancélalas.'],
+  Salud: ['Pregunta en la farmacia si hay versión genérica del medicamento.',
+          'Revisa qué cubre tu seguro o servicio de salud antes de pagar por tu cuenta.',
+          'No recortes en lo necesario: prioriza cuidados preventivos, que suelen salir más baratos que tratar después.'],
+  Ocio: ['Fija una cantidad para salidas a la semana y no la pases.',
+         'Busca planes gratis o con descuento: museos en días gratis, cine entre semana, actividades al aire libre.',
+         'Alterna salidas con planes en casa con amigos.'],
+  Compras: ['Aplica la regla de las 48 horas: si algo no estaba planeado, espera antes de comprarlo.',
+            'Borra las tarjetas guardadas y silencia las notificaciones de ofertas en las apps de compras.',
+            'Haz una lista de lo que quieres comprar y revísala a fin de mes, no en el momento.'],
+  Otros: ['Revisa estos gastos uno por uno: si se repiten, quizá merecen su propia categoría o un límite.',
+          'Define un presupuesto para esta categoría para verla en la sección "Presupuesto del mes".'],
+};
+const diasEntre = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
+function analizar(list, presu, hoyStr) {
+  const alertas = {};
+  const add = (c, txt) => (alertas[c] ||= []).push(txt);
+  const normales = list.map(g => ({ ...g, d: diasEntre(g.fecha, hoyStr) })).filter(g => !g.dia && g.d >= 0);
+  const semanas = Math.min(8, Math.floor((Math.max(0, ...normales.map(g => g.d)) - 6) / 7));
+  if (semanas >= 3) for (const c of CATS) {
+    const deCat = normales.filter(g => cat(g) === c);
+    const recientes = deCat.filter(g => g.d <= 6);
+    const reciente = total(recientes);
+    const promedio = total(deCat.filter(g => g.d >= 7 && g.d < 7 + 7 * semanas)) / semanas;
+    if (promedio > 0 && recientes.length >= 2 && reciente >= VECES * promedio)
+      add(c, `Gastaste ${fmt(reciente)} en los últimos 7 días: ${(reciente / promedio).toFixed(1).replace('.', ',')} veces tu promedio semanal (${fmt(promedio)}).`);
+  }
+  const ym = hoyStr.slice(0, 7), dia = Number(hoyStr.slice(8));
+  const [y, m] = ym.split('-').map(Number), diasMes = new Date(y, m, 0).getDate();
+  if (dia >= 5 && dia < diasMes) for (const c of CATS) {
+    const b = presu[c]; if (!(b > 0)) continue;
+    const g = total(list.filter(x => cat(x) === c && x.fecha.startsWith(ym) && x.fecha <= hoyStr));
+    const proyeccion = g / dia * diasMes;
+    if (g < b && proyeccion > b)
+      add(c, `A este ritmo terminarías el mes con unos ${fmt(Math.round(proyeccion))} (tu límite es ${fmt(b)}). Para no pasarte, intenta no gastar más de ${fmt((b - g) / (diasMes - dia))} por día el resto del mes.`);
+  }
+  return alertas;
+}
+{
+  // 8 semanas de 100/semana en Comida + 2 gastos de 150 esta semana → alerta (3×). Renta recurrente no cuenta.
+  const base = [];
+  for (let s = 1; s <= 8; s++) base.push({ nombre: 'Súper', monto: 100, categoria: 'Comida', fecha: new Date(Date.parse('2026-12-10') - (7 * s + 1) * 864e5).toISOString().slice(0, 10) });
+  base.push({ nombre: 'Renta', monto: 900, categoria: 'Hogar', fecha: '2026-12-01', dia: 1 });
+  const a = analizar([...base, { nombre: 'A', monto: 150, categoria: 'Comida', fecha: '2026-12-08' }, { nombre: 'B', monto: 150, categoria: 'Comida', fecha: '2026-12-09' }], {}, '2026-12-10');
+  const b = analizar([...base, { nombre: 'A', monto: 100, categoria: 'Comida', fecha: '2026-12-08' }], {}, '2026-12-10');
+  const p = analizar([{ nombre: 'Uber', monto: 100, categoria: 'Transporte', fecha: '2026-12-05' }], { Transporte: 200 }, '2026-12-10');
+  console.assert(Object.keys(a).join() === 'Comida' && !Object.keys(b).length && p.Transporte?.length === 1, 'analizar');
+}
+
 const $ = id => document.getElementById(id);
 const hoy = new Date().toLocaleDateString('sv'); // YYYY-MM-DD en hora local
 $('mes').value = hoy.slice(0, 7);
@@ -317,6 +395,19 @@ function render() {
   $('cuenta').textContent = lista.length;
   const mayor = lista.reduce((a, g) => !a || g.monto > a.monto ? g : a, null);
   $('mayor').textContent = mayor ? `Mayor: ${mayor.nombre} (${fmt(mayor.monto)})` : '';
+
+  // Alertas de gasto acelerado (siempre sobre hoy, no sobre el mes elegido); "Entendido" la oculta 7 días en este navegador
+  const ocultas = JSON.parse(localStorage.getItem('finmind-alertas-ocultas') || '{}');
+  const al = Object.entries(analizar(gastos, pres, hoy)).filter(([c]) => !(ocultas[c] > hoy));
+  $('alertas').hidden = !al.length;
+  $('alertasLista').innerHTML = al.map(([c, txts]) => `
+    <div class="alerta">
+      <div class="head"><strong><span class="dot" style="background:${color(c)}"></span>${c}</strong>
+        <button type="button" data-ocultar="${c}" aria-label="Ocultar la alerta de ${c} por 7 días">Entendido</button></div>
+      ${txts.map(t => `<p>${t}</p>`).join('')}
+      <p class="label">Ideas para reducirlo:</p>
+      <ul>${CONSEJOS[c].slice(0, 2).map(t => `<li>${t}</li>`).join('')}</ul>
+    </div>`).join('');
 
   // Aviso de respaldo
   const ult = localStorage.getItem('finmind-respaldo');
@@ -426,6 +517,13 @@ $('editPres').onclick = () => {
   $('dlg').showModal();
 };
 $('cancelEdit').onclick = limpiarForm;
+$('alertasLista').onclick = e => {
+  const c = e.target.dataset?.ocultar; if (!c) return;
+  const ocultas = JSON.parse(localStorage.getItem('finmind-alertas-ocultas') || '{}');
+  ocultas[c] = new Date(Date.parse(hoy) + 7 * 864e5).toISOString().slice(0, 10);
+  localStorage.setItem('finmind-alertas-ocultas', JSON.stringify(ocultas));
+  render();
+};
 $('cancelPres').onclick = () => $('dlg').close();
 $('fp').onsubmit = () => { // method="dialog" cierra el diálogo solo
   pres = {};
