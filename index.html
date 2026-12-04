@@ -102,6 +102,9 @@
   .meter .track { height: 8px; border-radius: 4px; background: var(--line); align-self: center; }
   .meter .fill { height: 100%; border-radius: 4px; }
   .meter .v { grid-column: 2; font-size: .78rem; color: var(--ink2); font-variant-numeric: tabular-nums; }
+  .meter.tot { font-weight: 600; padding-bottom: .7rem; margin-bottom: .35rem; border-bottom: 1px solid var(--line); }
+  .meter.tot .track { height: 12px; border-radius: 6px; }
+  .meter.tot .fill { border-radius: 6px; }
   .meter.over .fill { background: var(--crit) !important; }
   .meter.over .v strong { color: var(--crit); }
   .head { display: flex; justify-content: space-between; align-items: baseline; gap: .5rem; }
@@ -211,8 +214,8 @@
 
 <dialog id="dlg" aria-labelledby="dlgTitulo">
   <form id="fp" method="dialog">
-    <h2 id="dlgTitulo" style="grid-column:1/-1;margin:0">Límite mensual por categoría</h2>
-    <p class="empty">Deja vacío para no poner límite. Aplica a todos los meses.</p>
+    <h2 id="dlgTitulo" style="grid-column:1/-1;margin:0">Presupuesto mensual</h2>
+    <p class="empty">Un límite para todo el mes y, si quieres, otros por categoría. Deja vacío para no poner límite. Aplica a todos los meses.</p>
     <div id="presInputs" style="display:contents"></div>
     <div class="actions">
       <button type="button" id="cancelPres">Cancelar</button>
@@ -236,7 +239,11 @@ const fmt = n => n.toLocaleString('es', { minimumFractionDigits: 2, maximumFract
 // Suma en centavos para evitar errores de coma flotante.
 const total = list => list.reduce((s, g) => s + Math.round(g.monto * 100), 0) / 100;
 const cat = g => CATS.includes(g.categoria) ? g.categoria : 'Otros'; // gastos antiguos sin categoría
-const color = c => `var(--c${CATS.indexOf(c)})`;
+// 'Total' es el límite mensual general; se guarda junto a los de categoría en `pres`.
+const PRES = ['Total', ...CATS];
+const nombrePres = c => c === 'Total' ? 'Total del mes' : c;
+const delPres = (list, c) => c === 'Total' ? list : list.filter(x => cat(x) === c);
+const color = c => c === 'Total' ? 'var(--ink2)' : `var(--c${CATS.indexOf(c)})`;
 const addMonth = (ym, n) => { const [y, m] = ym.split('-').map(Number); const d = new Date(y, m - 1 + n, 1); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
 const mesNombre = (ym, opts) => { const [y, m] = ym.split('-').map(Number); return new Date(y, m - 1, 1).toLocaleDateString('es', opts); };
 const delMes = ym => gastos.filter(g => g.fecha.startsWith(ym));
@@ -300,6 +307,9 @@ const CONSEJOS = {
   Compras: ['Aplica la regla de las 48 horas: si algo no estaba planeado, espera antes de comprarlo.',
             'Borra las tarjetas guardadas y silencia las notificaciones de ofertas en las apps de compras.',
             'Haz una lista de lo que quieres comprar y revísala a fin de mes, no en el momento.'],
+  Total: ['Revisa en "Por categoría" dónde se va la mayor parte y empieza a recortar por ahí.',
+          'Antes de cada compra que no sea necesaria, pregúntate si cabe en lo que te queda por día este mes.',
+          'Revisa tus gastos recurrentes (↻): son los más fáciles de recortar una vez y ahorrar todos los meses.'],
   Otros: ['Revisa estos gastos uno por uno: si se repiten, quizá merecen su propia categoría o un límite.',
           'Define un presupuesto para esta categoría para verla en la sección "Presupuesto del mes".'],
 };
@@ -319,9 +329,9 @@ function analizar(list, presu, hoyStr) {
   }
   const ym = hoyStr.slice(0, 7), dia = Number(hoyStr.slice(8));
   const [y, m] = ym.split('-').map(Number), diasMes = new Date(y, m, 0).getDate();
-  if (dia >= 5 && dia < diasMes) for (const c of CATS) {
+  if (dia >= 5 && dia < diasMes) for (const c of PRES) {
     const b = presu[c]; if (!(b > 0)) continue;
-    const g = total(list.filter(x => cat(x) === c && x.fecha.startsWith(ym) && x.fecha <= hoyStr));
+    const g = total(delPres(list, c).filter(x => x.fecha.startsWith(ym) && x.fecha <= hoyStr));
     const proyeccion = g / dia * diasMes;
     if (g < b && proyeccion > b)
       add(c, `A este ritmo terminarías el mes con unos ${fmt(Math.round(proyeccion))} (tu límite es ${fmt(b)}). Para no pasarte, intenta no gastar más de ${fmt((b - g) / (diasMes - dia))} por día el resto del mes.`);
@@ -336,7 +346,8 @@ function analizar(list, presu, hoyStr) {
   const a = analizar([...base, { nombre: 'A', monto: 150, categoria: 'Comida', fecha: '2026-12-08' }, { nombre: 'B', monto: 150, categoria: 'Comida', fecha: '2026-12-09' }], {}, '2026-12-10');
   const b = analizar([...base, { nombre: 'A', monto: 100, categoria: 'Comida', fecha: '2026-12-08' }], {}, '2026-12-10');
   const p = analizar([{ nombre: 'Uber', monto: 100, categoria: 'Transporte', fecha: '2026-12-05' }], { Transporte: 200 }, '2026-12-10');
-  console.assert(Object.keys(a).join() === 'Comida' && !Object.keys(b).length && p.Transporte?.length === 1, 'analizar');
+  const tot = analizar([{ nombre: 'Uber', monto: 60, categoria: 'Transporte', fecha: '2026-12-05' }, { nombre: 'Pan', monto: 50, fecha: '2026-12-06' }], { Total: 300 }, '2026-12-10');
+  console.assert(Object.keys(a).join() === 'Comida' && !Object.keys(b).length && p.Transporte?.length === 1 && Object.keys(tot).join() === 'Total', 'analizar');
 }
 
 const $ = id => document.getElementById(id);
@@ -402,8 +413,8 @@ function render() {
   $('alertas').hidden = !al.length;
   $('alertasLista').innerHTML = al.map(([c, txts]) => `
     <div class="alerta">
-      <div class="head"><strong><span class="dot" style="background:${color(c)}"></span>${c}</strong>
-        <button type="button" data-ocultar="${c}" aria-label="Ocultar la alerta de ${c} por 7 días">Entendido</button></div>
+      <div class="head"><strong><span class="dot" style="background:${color(c)}"></span>${nombrePres(c)}</strong>
+        <button type="button" data-ocultar="${c}" aria-label="Ocultar la alerta de ${nombrePres(c)} por 7 días">Entendido</button></div>
       ${txts.map(t => `<p>${t}</p>`).join('')}
       <p class="label">Ideas para reducirlo:</p>
       <ul>${CONSEJOS[c].slice(0, 2).map(t => `<li>${t}</li>`).join('')}</ul>
@@ -418,16 +429,19 @@ function render() {
     : `⚠ Tu último respaldo fue hace ${dias} días.`;
 
   // Presupuestos: gastado vs límite por categoría
-  const conPres = CATS.filter(c => pres[c] > 0);
-  $('pres').innerHTML = conPres.length ? conPres.map(c => {
-    const b = pres[c], g = total(lista.filter(x => cat(x) === c)), resto = total([{ monto: b }, { monto: -g }]);
+  const conPres = PRES.filter(c => pres[c] > 0);
+  const sumaCats = total(CATS.filter(c => pres[c] > 0).map(c => ({ monto: pres[c] })));
+  $('pres').innerHTML = (conPres.length ? conPres.map(c => {
+    const b = pres[c], g = total(delPres(lista, c)), resto = total([{ monto: b }, { monto: -g }]);
     const over = resto < 0;
-    return `<div class="meter${over ? ' over' : ''}" title="${c}: ${fmt(g)} de ${fmt(b)}">
-      <span><span class="dot" style="background:${color(c)}"></span>${c}</span>
+    return `<div class="meter${over ? ' over' : ''}${c === 'Total' ? ' tot' : ''}" title="${nombrePres(c)}: ${fmt(g)} de ${fmt(b)}">
+      <span><span class="dot" style="background:${color(c)}"></span>${nombrePres(c)}</span>
       <div class="track"><div class="fill" style="width:${Math.min(100, g / b * 100)}%;background:${color(c)}"></div></div>
       <span class="v">${over ? `<strong>⚠ Excedido por ${fmt(-resto)}</strong> · ` : ''}${fmt(g)} de ${fmt(b)} · ${Math.round(g / b * 100)}%${over ? '' : ` · quedan ${fmt(resto)}`}</span>
     </div>`;
-  }).join('') : '<p class="empty">Define un límite mensual por categoría para ver cuánto te queda.</p>';
+  }).join('') : '<p class="empty">Define un límite mensual total o por categoría para ver cuánto te queda.</p>')
+    + (pres.Total > 0 && sumaCats > pres.Total
+      ? `<p class="empty">Nota: tus límites por categoría suman ${fmt(sumaCats)}, más que tu límite total (${fmt(pres.Total)}).</p>` : '');
 
   // Por categoría: barras horizontales ordenadas de mayor a menor
   const porCat = CATS.map(c => [c, total(lista.filter(g => cat(g) === c))]).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
@@ -511,8 +525,8 @@ $('next').onclick = () => irA(addMonth($('mes').value || hoy.slice(0, 7), 1));
 $('cols').onclick = e => { const c = e.target.closest('.col'); if (c) irA(c.dataset.m); };
 $('print').onclick = () => window.print();
 $('editPres').onclick = () => {
-  $('presInputs').innerHTML = CATS.map((c, i) =>
-    `<label for="p${i}"><span class="dot" style="background:${color(c)}"></span>${c}</label>
+  $('presInputs').innerHTML = PRES.map((c, i) =>
+    `<label for="p${i}"${c === 'Total' ? ' style="font-weight:600"' : ''}><span class="dot" style="background:${color(c)}"></span>${nombrePres(c)}</label>
      <input id="p${i}" name="${c}" type="number" step="0.01" min="0" inputmode="decimal" value="${pres[c] ?? ''}">`).join('');
   $('dlg').showModal();
 };
@@ -527,7 +541,7 @@ $('alertasLista').onclick = e => {
 $('cancelPres').onclick = () => $('dlg').close();
 $('fp').onsubmit = () => { // method="dialog" cierra el diálogo solo
   pres = {};
-  for (const c of CATS) { const v = Number($('fp').elements[c].value); if (v > 0) pres[c] = v; }
+  for (const c of PRES) { const v = Number($('fp').elements[c].value); if (v > 0) pres[c] = v; }
   savePres(); render();
 };
 $('exp').onclick = $('avisoBtn').onclick = () => {
@@ -545,7 +559,7 @@ $('imp').onchange = async e => {
     const g = Array.isArray(data) ? data : data?.gastos;
     const p = Array.isArray(data) ? null : data?.presupuestos ?? {};
     if (!Array.isArray(g) || !g.every(x => x.nombre && x.fecha && typeof x.monto === 'number')) throw 0;
-    if (p && (typeof p !== 'object' || !Object.entries(p).every(([k, v]) => CATS.includes(k) && typeof v === 'number' && v > 0))) throw 0;
+    if (p && (typeof p !== 'object' || !Object.entries(p).every(([k, v]) => PRES.includes(k) && typeof v === 'number' && v > 0))) throw 0;
     if (confirm('Esto reemplaza tus ' + gastos.length + ' gastos actuales por ' + g.length + ' del respaldo' + (p ? ' (y tus presupuestos)' : '') + '. ¿Continuar?')) {
       gastos = g; save();
       if (p) { pres = p; savePres(); }
